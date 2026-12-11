@@ -60,29 +60,52 @@ def do_map(usb, ranges, maxfreeze=1, cap=20000):
             a += step
     print(f"[map done: {reads} reads, {freezes} errors]")
 
-def do_dump(usb, start, end, path):
-    n = 0
-    with open(path, "wb") as f:
-        a = start & ~0x3FF
+def do_dump(usb, start, end, path, resume=False):
+    start &= ~0x3FF
+    done = 0
+    if resume and os.path.exists(path):
+        sz = os.path.getsize(path)
+        done = sz // 1028  # each page = 4-byte addr header + 1024 data
+        if sz % 1028:
+            print(f"[resume: {path} has a partial trailing page; truncating to {done} pages]")
+        with open(path, "r+b") as f:
+            f.truncate(done * 1028)
+    a = start + done * 1024
+    n = done
+    mode = "ab" if (resume and done) else "wb"
+    t0 = time.time()
+    with open(path, mode, buffering=0) as f:
         while a < end:
             try:
                 page = read_page(usb, a)
             except Exception as e:
-                print(f"{a:#010x}: ERROR {e} (stopping dump)"); break
+                print(f"{a:#010x}: ERROR {e} (stopping dump at page {n})"); break
             f.write(a.to_bytes(4, "little") + page); n += 1
             a += 1024
-    print(f"[dump done: {n} pages -> {path}]")
+            if n % 512 == 0:
+                mb = (n - done) * 1024 / 1e6
+                rate = mb * 1e6 / max(time.time() - t0, 1e-6) / 1024
+                print(f"  ...{a:#010x}  {n} pages  {mb:.1f} MB  {rate:.0f} KB/s", flush=True)
+    print(f"[dump done: {n} pages (this run +{n-done}) -> {path}]")
 
 def main():
-    if len(sys.argv) < 2: print(__doc__); return 1
+    global READ_DELAY
+    argv = list(sys.argv)
+    # optional flags: --delay SECONDS (read pacing), --resume (continue a dump file)
+    resume = False
+    if "--resume" in argv:
+        resume = True; argv.remove("--resume")
+    if "--delay" in argv:
+        i = argv.index("--delay"); READ_DELAY = float(argv[i + 1]); del argv[i:i + 2]
+    if len(argv) < 2: print(__doc__); return 1
     usb = LibUSB(); usb.open(0x04DA, 0x2370)
     try:
-        if sys.argv[1] == "map":
-            ranges = eval(sys.argv[2], {"__builtins__": {}}, {})
-            mf = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+        if argv[1] == "map":
+            ranges = eval(argv[2], {"__builtins__": {}}, {})
+            mf = int(argv[3]) if len(argv) > 3 else 1
             do_map(usb, ranges, maxfreeze=mf)
-        elif sys.argv[1] == "dump":
-            do_dump(usb, int(sys.argv[2], 0), int(sys.argv[3], 0), sys.argv[4])
+        elif argv[1] == "dump":
+            do_dump(usb, int(argv[2], 0), int(argv[3], 0), argv[4], resume=resume)
         else:
             print(__doc__); return 1
     finally:
