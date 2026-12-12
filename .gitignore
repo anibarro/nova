@@ -53,3 +53,6 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# gx7 offline build outputs (reproducible via tools/gx7/gx7_build.py; not source)
+/out/
